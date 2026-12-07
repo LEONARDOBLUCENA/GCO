@@ -33,6 +33,7 @@ section{display:none} section.on{display:block}
 .kpi{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px}
 .kpi .l{font-size:12px;color:var(--muted)} .kpi .v{font-size:20px;font-weight:bold;margin-top:4px;color:var(--navy)}
 .kpi .v.neg{color:var(--red)}
+table.rel tr.sub td{color:#4a5568;font-size:12px} table.rel tr.sub td.lab{padding-left:26px}
 .kpi.dest{background:var(--navy);border-color:var(--navy)} .kpi.dest .l{color:#cfd9ea} .kpi.dest .v{color:#fff}
 .kpi .s{font-size:11px;color:var(--muted);margin-top:2px} .kpi.dest .s{color:#cfd9ea}
 .acms{grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}
@@ -594,6 +595,14 @@ function renderMedFech() {
   for (const [a] of AREAS) A[a] = c.porArea[a][m];
   A.__TOT__ = {}; for (const [a] of AREAS) for (const [k, v] of Object.entries(A[a])) A.__TOT__[k] = (A.__TOT__[k] || 0) + v;
   const receber = o => o.executor + o.recebidoSol + o.maquinaRecebe;
+  // abertura por convênio (direto das linhas do cálculo)
+  const P_ = S.premissas, LL = c.linhas || [];
+  const ehM = nome => m === '__TOTAL__' ? ms.includes(nome) : nome === m;
+  const G = (a, g, filtro, campo) => LL.filter(r => (a === '__TOT__' || r.area === a) && r.grupo === g && filtro(r)).reduce((t, r) => t + (r[campo] || 0), 0);
+  const recebeG = (a, g) => G(a, g, r => ehM(r.resp), 'executor') + G(a, g, r => r.repSol && ehM(r.sol), 'repSol')
+    + ((m === '__TOTAL__' || m === P_.maquina.dono) ? G(a, g, () => true, 'maquina') : 0);
+  const gruposConv = P_.gruposOrdem.filter(g => g !== 'Particular' && LL.some(r => r.grupo === g && ehM(r.resp) && r.conv));
+  const gruposRec = P_.gruposOrdem.filter(g => cols.some(([a]) => Math.abs(recebeG(a, g)) > 0.005));
   const linha = (lab, f, cls = '', pctDe = null) => `<tr class="${cls}"><td class="lab">${lab}</td>${cols.map(([a]) => {
     const v = f(A[a]); const p = pctDe ? pctDe(A[a]) : null;
     return `<td class="n pct">${p ? fmtP(v / p) : ''}</td>${td(v)}`; }).join('')}</tr>`;
@@ -609,6 +618,7 @@ function renderMedFech() {
     <tr><th style="text-align:left">Serviço</th>${cols.map(([, n]) => `<th colspan="2">${n}</th>`).join('')}</tr>
     <tr class="prod"><td class="lab">(+) Produção bruta — caixa</td>${cols.map(([a]) => `<td></td>${td(A[a].caixa)}`).join('')}</tr>
     <tr class="prod"><td class="lab">(+) Produção bruta — convênio</td>${cols.map(([a]) => `<td></td>${td(A[a].conv)}`).join('')}</tr>
+    ${gruposConv.map(g => `<tr class="sub"><td class="lab">${g}</td>${cols.map(([a]) => `<td></td>${td(G(a, g, r => ehM(r.resp), 'conv'))}`).join('')}</tr>`).join('')}
     ${linha('(=) Produção bruta', o => o.bruto, 'prod')}
     ${linha('(−) Imposto', o => -o.imposto)}
     ${linha('(−) Taxa de cartão', o => -o.cartao)}
@@ -625,11 +635,14 @@ function renderMedFech() {
     ${linha('Recebido como solicitante (pedidos que outro médico executou)', o => o.recebidoSol)}
     ${linha('Repasse da máquina (Dr. Nilton)', o => o.maquinaRecebe)}
     ${linha('TOTAL DO MÉDICO', o => receber(o), 'tot')}
+    <tr class="sec"><td colspan="${1 + cols.length * 2}">REPASSE AO MÉDICO POR CONVÊNIO (executor + solicitante + máquina)</td></tr>
+    ${gruposRec.map(g => `<tr><td class="lab">${g}</td>${cols.map(([a]) => { const v = recebeG(a, g), t = receber(A[a]); return `<td class="n pct">${t && v ? fmtP(v / t) : ''}</td>${td(v)}`; }).join('')}</tr>`).join('')}
+    ${linha('TOTAL DO MÉDICO', o => receber(o), 'tot')}
     <tr class="sec"><td colspan="${1 + cols.length * 2}">CONFERÊNCIA COM O TOTVS</td></tr>
     ${linha('Repasse do executor calculado pelo Totvs', o => o.executorTotvs, 'memo')}
     ${linha('Diferença (regras da clínica − Totvs)', o => o.executor - o.executorTotvs, 'memo')}
   </table></div>
-  <p class="muted">Mesmo cálculo do Resumo médicos, aberto por serviço. "Recebido como solicitante" aparece na coluna do serviço que o outro médico executou. Os cartões de cima mostram quanto o médico recebe em cada serviço (executor + solicitante + máquina); abaixo de cada valor, o líquido do serviço.</p></div>`;
+  <p class="muted">Mesmo cálculo do Resumo médicos, aberto por serviço. "Recebido como solicitante" aparece na coluna do serviço que o outro médico executou. Os cartões de cima mostram quanto o médico recebe em cada serviço (executor + solicitante + máquina); abaixo de cada valor, o líquido do serviço. "Repasse por convênio" segue o convênio do atendimento: a coparticipação paga pelo paciente fica no convênio dele, e "Particular" é só o atendimento particular.</p></div>`;
   const el = document.getElementById('t-medfech'); el.innerHTML = html;
   el.querySelectorAll('#chipsMedF button').forEach(b => b.onclick = () => { S.medFech = b.dataset.m; renderMedFech(); });
 }
