@@ -83,6 +83,15 @@ input.txt,select.txt{border:1px solid var(--line);border-radius:4px;padding:4px 
 .tag{display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;background:var(--light);color:var(--navy)}
 .tag.warn{background:#FDEBD0;color:#9A5B00}
 .tag.bad{background:#FADBD8;color:var(--red)}
+.tag.okk{background:#D5F5E3;color:#1E7B45}
+.frm{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;align-items:end}
+.frm [hidden]{display:none!important}
+.frm label{font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:3px}
+.frm input,.frm select{font-size:13px;padding:5px;border:1px solid var(--line);border-radius:4px}
+.btn{background:var(--navy);color:#fff;border:0;border-radius:6px;padding:7px 12px;cursor:pointer;font-size:13px}
+.btn.sec{background:#fff;color:var(--navy);border:1px solid var(--navy)}
+.lnk{background:none;border:0;color:var(--red);cursor:pointer;font-size:12px}
+table.lst{width:100%;border-collapse:collapse;font-size:12.5px} table.lst th{background:var(--light);color:var(--navy);text-align:left;padding:5px 6px;white-space:nowrap} table.lst td{border-bottom:1px solid var(--line);padding:4px 6px;white-space:nowrap} table.lst td.n{text-align:right}
 .chips{display:flex;gap:6px;flex-wrap:wrap}
 .chips button{border:1px solid var(--line);background:#fff;border-radius:14px;padding:4px 10px;cursor:pointer;font-size:12px}
 .chips button.on{background:var(--navy);color:#fff;border-color:var(--navy)}
@@ -149,6 +158,7 @@ canvas{max-height:300px}
   <button data-t="medicos">Resumo médicos</button>
   <button data-t="medfech">Resumo Médico de Fechamento</button>
   <button data-t="acerto">Acerto médicos</button>
+  <button data-t="receber">Convênios a receber</button>
   <button data-t="clinica">Resultado clínica</button>
   <button data-t="pagos">Pagos</button>
   <button data-t="premissas">Premissas</button>
@@ -160,6 +170,7 @@ canvas{max-height:300px}
   <section id="t-medicos"></section>
   <section id="t-medfech"></section>
   <section id="t-acerto"></section>
+  <section id="t-receber"></section>
   <section id="t-clinica"></section>
   <section id="t-pagos"></section>
   <section id="t-premissas"></section>
@@ -379,7 +390,7 @@ function criarMotor(P) {
         if (m === P.maquina.dono && r.maquina) { maq += r.maquina; porGrupo[r.grupo] += r.maquina; }
       }
       const lm = lanc[m] || {}; const pf = lm.pf || {};
-      const recebidoPF = P.gruposOrdem.reduce((a, g) => a + num(pf[g]), 0);
+      const recebidoPF = P.gruposOrdem.reduce((a, g) => a + num(pf[g]), 0) + num(lm.pfOutros);
       const jaPago = num(lm.adiantamentos) + num(lm.outros);
       const total = exe + rec + maq;
       acerto[m] = { executor: exe, recebidoSol: rec, maquina: maq, total, porGrupo, recebidoPF, jaPago, saldo: total - recebidoPF - jaPago };
@@ -448,7 +459,7 @@ const DB = (() => {
    ESTADO E UI
    ===================================================================== */
 const MESES = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
-const S = { fRel: 'todos', fMed: 'todos', fPapel: 'ambos', fBusca: '', premissas: null, api: { url: '', token: '', auto: false }, per: null, periodo: null, calc: null, area: 'todas', filtroPagos: 'todos', medFech: null };
+const S = { fRel: 'todos', fMed: 'todos', fPapel: 'ambos', fBusca: '', premissas: null, api: { url: '', token: '', auto: false }, per: null, periodo: null, calc: null, area: 'todas', filtroPagos: 'todos', medFech: null, cache: {}, receb: { lista: [], em: 0 }, fRecMed: 'todos', aloc: {}, avisosAloc: [], sync: '' };
 const fmt = v => (Math.abs(v) < 0.005 ? '-' : v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
 const fmtP = v => (v * 100).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%';
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -467,7 +478,10 @@ async function init() {
   sa.value = ult.ano; sm.value = ult.mes;
   [sa, sm].forEach(el => el.onchange = trocarPeriodo);
   document.querySelectorAll('#nav button').forEach(b => b.onclick = () => aba(b.dataset.t));
+  S.receb = (await DB.get('recebimentos')) || S.receb;
+  await carregarCache();
   await trocarPeriodo();
+  puxarReceb();
   retomarColeta();
 }
 function aba(t) {
@@ -480,7 +494,9 @@ async function trocarPeriodo() {
   S.periodo = (await DB.get(chave(S.per))) || (SEED[chave(S.per)] ? JSON.parse(JSON.stringify(SEED[chave(S.per)])) : null)
     || { dados: {}, totais: {}, origem: {}, lanc: {}, retencao: 0 };
   completarPacientes(S.periodo, SEED[chave(S.per)]);
+  migrarLanc(S.periodo);
   recalcular();
+  puxarLanc();
 }
 /* Período salvo no navegador antes de os dados embutidos terem o nome do paciente:
    copia o PACIENTE dos dados embutidos quando as linhas são as mesmas (data e item). */
@@ -501,12 +517,16 @@ async function retomarColeta() {
 }
 async function salvarPeriodo() { await DB.set(chave(S.per), S.periodo); }
 function recalcular() {
-  S.calc = criarMotor(S.premissas).calcular(S.periodo.dados, S.per, S.periodo.lanc, S.periodo.retencao);
+  const motor = criarMotor(S.premissas);
+  const base = motor.calcular(S.periodo.dados, S.per, {}, 0);          // linhas do mês (não dependem dos lançamentos)
+  const mk = mesKey(S.per);
+  if (temProducao(S.periodo.dados)) S.cache[mk] = resumoLinhas(base.linhas); else delete S.cache[mk];
+  S.calc = motor.calcular(S.periodo.dados, S.per, lancEfetivo(mk, base.medicos), S.periodo.retencao);
   const n = Object.values(S.periodo.dados).reduce((a, v) => a + (v ? v.length : 0), 0);
   status(n ? `${MESES[S.per.mes - 1]}/${S.per.ano} · ${n} linhas` : 'Sem dados neste mês — importe os relatórios em "Dados e integração"');
   renderTudo();
 }
-function renderTudo() { renderPainel(); renderMedicos(); renderMedFech(); renderAcerto(); renderClinica(); renderPagos(); renderPremissas(); renderDados(); }
+function renderTudo() { renderPainel(); renderMedicos(); renderMedFech(); renderAcerto(); renderReceber(); renderClinica(); renderPagos(); renderPremissas(); renderDados(); }
 
 /* ---------- PAINEL ---------- */
 let charts = {};
@@ -670,7 +690,8 @@ function renderAcerto() {
     ${P.gruposOrdem.map(g => `<tr><td class="lab">${g}</td>${ms.map(m => td(c.acerto[m].porGrupo[g])).join('')}${td(sumC(m => c.acerto[m].porGrupo[g]))}</tr>`).join('')}
     <tr class="tot"><td>(=) TOTAL DO REPASSE DEVIDO</td>${ms.map(m => td(c.acerto[m].total)).join('')}${td(sumC(m => c.acerto[m].total))}</tr>
     <tr class="sec"><td colspan="${ms.length + 2}">2. JÁ RECEBIDO NA CONTA PF (convênio pago direto ao médico)</td></tr>
-    ${P.gruposOrdem.filter(g => g !== 'Particular').map(g => `<tr><td class="lab">(−) ${g} — líquido recebido na conta</td>${ms.map(m => inp(m, 'pf', g)).join('')}${td(sumC(m => num(((lanc[m] || {}).pf || {})[g])))}</tr>`).join('')}
+    ${P.gruposOrdem.filter(g => g !== 'Particular').map(g => `<tr><td class="lab">(−) ${g} — recebido na conta (aba Convênios a receber)</td>${ms.map(m => td(alocDe(m, g))).join('')}${td(sumC(m => alocDe(m, g)))}</tr>`).join('')}
+    <tr><td class="lab">(−) Outros recebidos na conta PF (digitado)</td>${ms.map(m => inp(m, 'pfOutros')).join('')}${td(sumC(m => num((lanc[m] || {}).pfOutros)))}</tr>
     <tr class="tot"><td>(=) TOTAL JÁ RECEBIDO NA CONTA PF</td>${ms.map(m => td(c.acerto[m].recebidoPF)).join('')}${td(sumC(m => c.acerto[m].recebidoPF))}</tr>
     <tr class="sec"><td colspan="${ms.length + 2}">3. JÁ PAGO PELA CLÍNICA NO PERÍODO</td></tr>
     <tr><td class="lab">(−) Adiantamentos / Pix / transferências</td>${ms.map(m => inp(m, 'adiantamentos')).join('')}${td(sumC(m => num((lanc[m] || {}).adiantamentos)))}</tr>
@@ -679,16 +700,17 @@ function renderAcerto() {
     <tr class="sec"><td colspan="${ms.length + 2}">4. SALDO</td></tr>
     <tr class="tot"><td>(=) SALDO A PAGAR PELA CLÍNICA (negativo = médico recebeu a mais)</td>${ms.map(m => td(c.acerto[m].saldo)).join('')}${td(sumC(m => c.acerto[m].saldo))}</tr>
   </table></div>
-  <p class="muted">Particular: acerto no mês seguinte. Convênio: acerto quando o convênio paga (direto na conta PF do médico). Dra. Luiza: lançar só a parte de Gramado.</p>
+  ${S.avisosAloc.length ? `<p><span class="tag warn">Atenção</span> ${S.avisosAloc.map(esc).join(' · ')}</p>` : ''}
+  <p class="muted">Particular: acerto no mês seguinte. Convênio: o depósito na conta PF do médico é lançado na aba "Convênios a receber" e vem para cá rateado pela produção de cada mês do lote (competência). Dra. Luiza: lançar só a parte de Gramado. ${esc(S.sync)}</p>
   <div class="row"><label class="muted">Observações</label></div>
   <textarea id="obsAcerto" style="width:100%;min-height:70px" class="txt">${esc(S.periodo.obs || '')}</textarea></div>`;
   const el = document.getElementById('t-acerto'); el.innerHTML = html;
   el.querySelectorAll('input.in').forEach(i => i.onchange = async () => {
     const m = i.dataset.m, cpo = i.dataset.c, sub = i.dataset.s, v = num(i.value);
     lanc[m] = lanc[m] || {}; if (sub) { lanc[m].pf = lanc[m].pf || {}; lanc[m].pf[sub] = v; } else lanc[m][cpo] = v;
-    await salvarPeriodo(); recalcular(); aba('acerto');
+    await salvarLanc(); recalcular(); aba('acerto');
   });
-  el.querySelector('#obsAcerto').onchange = async e => { S.periodo.obs = e.target.value; await salvarPeriodo(); };
+  el.querySelector('#obsAcerto').onchange = async e => { S.periodo.obs = e.target.value; await salvarLanc(); };
 }
 
 /* ---------- RESULTADO CLÍNICA ---------- */
@@ -723,7 +745,7 @@ function renderClinica() {
     <tr class="memo"><td class="lab">Conferência: total pago − (despesas + dívida + fora + verificar)</td>${cols.map(() => '<td></td>').join('')}<td class="n ${k.conferenciaPagos ? 'neg' : 'ok'}">${k.conferenciaPagos ? fmt(k.conferenciaPagos) : 'OK'}</td><td></td></tr>
   </table></div></div>`;
   const el = document.getElementById('t-clinica'); el.innerHTML = html;
-  el.querySelector('#inRet').onchange = async e => { S.periodo.retencao = num(e.target.value); await salvarPeriodo(); recalcular(); aba('clinica'); };
+  el.querySelector('#inRet').onchange = async e => { S.periodo.retencao = num(e.target.value); await salvarLanc(); recalcular(); aba('clinica'); };
 }
 
 /* ---------- PAGOS ---------- */
@@ -1024,16 +1046,8 @@ async function apiGet(caminho, metodo) {
 async function buscarApi(silencioso) {
   if (!S.api.url || !S.api.token) { if (!silencioso) { alert('Configure o endereço do robô e a senha de acesso em "Dados e integração".'); aba('dados'); } return false; }
   const iv = intervalo(S.per); status('Carregando do Totvs…');
-  const novos = {}; const falta = [];
   try {
-    for (const k of Object.keys(RELATORIOS)) {
-      let arr;
-      try { arr = await apiGet(`/totvs/${k}?ini=${iso(iv.ini)}&fim=${iso(iv.fim)}`); }
-      catch (x) { if (x.status === 409) { falta.push(RELATORIOS[k].nome); continue; } throw new Error(`${RELATORIOS[k].nome}: ${x.message}`); }
-      if (!Array.isArray(arr) || !arr.length) { novos[k] = []; continue; }
-      const head = Object.keys(arr[0]); const aoa = [head, ...arr.map(o => head.map(h => o[h]))];
-      novos[k] = lerRelatorio(aoa, k).linhas;
-    }
+    const { novos, falta } = await baixarDoRobo(iv);
     const quando = new Date().toLocaleString('pt-BR');
     for (const [k, linhas] of Object.entries(novos)) { S.periodo.dados[k] = linhas; if (S.periodo.totais) delete S.periodo.totais[k]; S.periodo.origem[k] = 'API ' + quando; }
     await salvarPeriodo(); recalcular();
@@ -1120,6 +1134,268 @@ async function restaurarBackup(input) {
 document.getElementById('hBackup').onclick = fazerBackup;
 document.getElementById('hRestore').onchange = e => restaurarBackup(e.target);
 function baixar(nome, txt) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], { type: 'application/json' })); a.download = nome; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+
+/* =====================================================================
+   CONVÊNIOS A RECEBER (depósito na conta PF do médico) · competência
+   ===================================================================== */
+const p2 = n => String(n).padStart(2, '0');
+const mesKey = per => `${per.ano}-${p2(per.mes)}`;
+const hojeIso = () => iso(new Date());
+const brD = s => s ? `${s.slice(8, 10)}/${s.slice(5, 7)}` : '';
+const brDA = s => s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}` : '';
+const diasEntre = (a, b) => Math.round((new Date(b + 'T12:00') - new Date(a + 'T12:00')) / 864e5);
+const PRODUCAO = ['consultas', 'exames', 'cirurgias_procedimentos', 'lentes'];
+const temProducao = d => !!d && PRODUCAO.some(k => (d[k] || []).length);
+const resumoLinhas = L => L.filter(r => r.conv > 0.005).map(r => ({ d: iso(toDate(r.data)), m: r.resp, g: r.grupo, v: r.conv }));
+const mesesDoIntervalo = (ini, fim) => { const out = []; let [a, m] = ini.split('-').map(Number); const [af, mf] = fim.split('-').map(Number);
+  while ((a < af || (a === af && m <= mf)) && out.length < 36) { out.push(`${a}-${p2(m)}`); m++; if (m > 12) { m = 1; a++; } } return out; };
+
+/* Unimed: 14 → 01 do mês seguinte paga dia 17; 02 → 13 paga dia 30 (último dia, em fevereiro) */
+function loteUnimed(d) {
+  const [a, m, dia] = d.split('-').map(Number), f = (y, mo, da) => `${y}-${p2(mo)}-${p2(da)}`;
+  const ult = (y, mo) => new Date(y, mo, 0).getDate();
+  if (dia === 1) { const [py, pm] = m === 1 ? [a - 1, 12] : [a, m - 1]; return { ini: f(py, pm, 14), fim: f(a, m, 1), pagto: f(a, m, 17) }; }
+  if (dia <= 13) return { ini: f(a, m, 2), fim: f(a, m, 13), pagto: f(a, m, Math.min(30, ult(a, m))) };
+  const [ny, nm] = m === 12 ? [a + 1, 1] : [a, m + 1]; return { ini: f(a, m, 14), fim: f(ny, nm, 1), pagto: f(ny, nm, 17) };
+}
+async function carregarCache(forcar) {
+  if (forcar) S.cache = {};
+  const ks = (await DB.keys()).filter(k => /^periodo:\d{4}-\d{2}-M$/.test(k)); const motor = criarMotor(S.premissas);
+  for (const k of ks) {
+    const mk = k.slice(8, 15); if (S.cache[mk]) continue;
+    const p = await DB.get(k); if (!p || !temProducao(p.dados)) continue;
+    const [a, m] = mk.split('-').map(Number);
+    try { S.cache[mk] = resumoLinhas(motor.calcular(p.dados, { ano: a, mes: m, parte: 'M' }).linhas); } catch (e) {}
+  }
+}
+const faltando = (ini, fim) => mesesDoIntervalo(ini, fim).filter(mk => !S.cache[mk]);
+function produzido(m, g, ini, fim, soMes) {
+  let t = 0;
+  for (const mk of soMes ? [soMes] : mesesDoIntervalo(ini, fim))
+    for (const r of (S.cache[mk] || [])) if (r.m === m && r.g === g && r.d >= ini && r.d <= fim) t += r.v;
+  return t;
+}
+/* rateio de cada recebimento pelos meses do período, proporcional à produção (sem produção ou mês faltando: por dias) */
+function lancEfetivo(mk, medicos) {
+  const [a, m] = mk.split('-').map(Number), ini = `${mk}-01`, fim = `${mk}-${p2(new Date(a, m, 0).getDate())}`;
+  S.aloc = {}; S.avisosAloc = [];
+  for (const r of S.receb.lista) {
+    if (r.fim < ini || r.ini > fim) continue;
+    const falta = faltando(r.ini, r.fim), tot = falta.length ? 0 : produzido(r.medico, r.grupo, r.ini, r.fim);
+    let parte;
+    if (tot > 0.005) parte = produzido(r.medico, r.grupo, r.ini, r.fim, mk) / tot;
+    else {
+      const a0 = r.ini > ini ? r.ini : ini, b0 = r.fim < fim ? r.fim : fim;
+      parte = (diasEntre(a0, b0) + 1) / (diasEntre(r.ini, r.fim) + 1);
+      if (falta.length) S.avisosAloc.push(`${curto(r.medico)} · ${r.grupo} ${brD(r.ini)}–${brD(r.fim)}: falta carregar ${falta.map(x => x.slice(5) + '/' + x.slice(0, 4)).join(', ')}; rateado por dias`);
+    }
+    const k = r.medico + '|' + r.grupo; S.aloc[k] = (S.aloc[k] || 0) + num(r.valor) * parte;
+  }
+  const base = S.periodo.lanc || {}, out = {};
+  for (const med of medicos) {
+    const pf = {}; for (const g of S.premissas.gruposOrdem) pf[g] = S.aloc[med + '|' + g] || 0;
+    out[med] = { ...(base[med] || {}), pf };
+  }
+  return out;
+}
+const alocDe = (m, g) => S.aloc[m + '|' + g] || 0;
+/* lançamentos antigos digitados por convênio viram "Outros recebidos na conta PF" */
+function migrarLanc(per) {
+  for (const lm of Object.values(per.lanc || {})) {
+    if (lm && lm.pf && lm.pfOutros == null) { const t = Object.values(lm.pf).reduce((a, v) => a + num(v), 0); if (t) lm.pfOutros = t; delete lm.pf; }
+    else if (lm && lm.pf) delete lm.pf;
+  }
+}
+
+/* ---------- sincronização com o robô (aparece em qualquer computador) ---------- */
+const temRobo = () => !!(S.api && S.api.url && S.api.token);
+async function apiEnviar(caminho, corpo) {
+  let r;
+  try { r = await fetch(S.api.url + caminho, { method: 'PUT', cache: 'no-store', headers: { Authorization: 'Bearer ' + S.api.token, 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) }); }
+  catch (x) { throw new Error('sem resposta do robô'); }
+  let j = null; try { j = await r.json(); } catch (x) {}
+  if (!r.ok) { const e = new Error((j && j.erro) || 'HTTP ' + r.status); e.status = r.status; throw e; }
+  return j;
+}
+const marcaSync = (ok, txt) => { S.sync = ok ? `Lançamentos sincronizados com o robô às ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.` : `Lançamentos salvos só neste navegador (${txt}).`; };
+async function salvarLanc() { S.periodo.lancEm = Date.now(); await salvarPeriodo(); enviarLanc(S.per, S.periodo); }
+async function enviarLanc(per, p) {
+  if (!temRobo()) return;
+  try { await apiEnviar(`/manual/${encodeURIComponent('lanc:' + mesKey(per))}`, { valor: { lanc: p.lanc || {}, retencao: p.retencao || 0, obs: p.obs || '' }, em: p.lancEm }); marcaSync(true); }
+  catch (x) { if (x.status === 409 && p === S.periodo) return puxarLanc(); marcaSync(false, x.message); }
+}
+async function puxarLanc() {
+  if (!temRobo()) return;
+  const per = S.per, p = S.periodo;
+  try {
+    const r = await apiGet(`/manual/${encodeURIComponent('lanc:' + mesKey(per))}`);
+    if (p !== S.periodo) return;
+    if (r && r.em > (p.lancEm || 0)) {
+      p.lanc = (r.valor && r.valor.lanc) || {}; p.retencao = (r.valor && r.valor.retencao) || 0; p.obs = (r.valor && r.valor.obs) || ''; p.lancEm = r.em;
+      migrarLanc(p); await salvarPeriodo(); marcaSync(true); recalcular();
+    } else if (r && p.lancEm > r.em) enviarLanc(per, p);
+    else if (!r && Object.keys(p.lanc || {}).length + (p.retencao ? 1 : 0) + (p.obs ? 1 : 0)) { p.lancEm = p.lancEm || Date.now(); await salvarPeriodo(); enviarLanc(per, p); }
+    else marcaSync(true);
+  } catch (x) { marcaSync(false, x.message); }
+}
+async function salvarReceb() {
+  S.receb.em = Date.now(); await DB.set('recebimentos', S.receb);
+  if (!temRobo()) return;
+  try { await apiEnviar('/manual/recebimentos', { valor: S.receb.lista, em: S.receb.em }); marcaSync(true); }
+  catch (x) { if (x.status === 409) return puxarReceb(); marcaSync(false, x.message); }
+}
+async function puxarReceb() {
+  if (!temRobo()) return;
+  try {
+    const r = await apiGet('/manual/recebimentos');
+    if (r && r.em > (S.receb.em || 0)) { S.receb = { lista: Array.isArray(r.valor) ? r.valor : [], em: r.em }; await DB.set('recebimentos', S.receb); marcaSync(true); recalcular(); }
+    else if (S.receb.em && (!r || S.receb.em > r.em)) salvarReceb();
+  } catch (x) { marcaSync(false, x.message); }
+}
+
+/* ---------- busca de um mês no robô sem trocar o mês da tela ---------- */
+async function baixarDoRobo(iv) {
+  const novos = {}, falta = [];
+  for (const k of Object.keys(RELATORIOS)) {
+    let arr;
+    try { arr = await apiGet(`/totvs/${k}?ini=${iso(iv.ini)}&fim=${iso(iv.fim)}`); }
+    catch (x) { if (x.status === 409) { falta.push(RELATORIOS[k].nome); continue; } throw new Error(`${RELATORIOS[k].nome}: ${x.message}`); }
+    if (!Array.isArray(arr) || !arr.length) { novos[k] = []; continue; }
+    const head = Object.keys(arr[0]); const aoa = [head, ...arr.map(o => head.map(h => o[h]))];
+    novos[k] = lerRelatorio(aoa, k).linhas;
+  }
+  return { novos, falta };
+}
+async function carregarMesesDoRobo(meses) {
+  if (!temRobo()) { alert('Configure o robô em "Dados e integração".'); return; }
+  const ok = [], semDados = [];
+  for (const mk of meses) {
+    const [a, m] = mk.split('-').map(Number), per = { ano: a, mes: m, parte: 'M' };
+    status(`Carregando ${p2(m)}/${a} do robô…`);
+    try {
+      const { novos } = await baixarDoRobo(intervalo(per));
+      if (!PRODUCAO.some(k => (novos[k] || []).length)) { semDados.push(`${p2(m)}/${a}`); continue; }
+      const p = (await DB.get(chave(per))) || { dados: {}, totais: {}, origem: {}, lanc: {}, retencao: 0 };
+      const quando = new Date().toLocaleString('pt-BR');
+      for (const [k, linhas] of Object.entries(novos)) { p.dados[k] = linhas; if (p.totais) delete p.totais[k]; p.origem = p.origem || {}; p.origem[k] = 'API ' + quando; }
+      await DB.set(chave(per), p);
+      S.cache[mk] = resumoLinhas(criarMotor(S.premissas).calcular(p.dados, per).linhas); ok.push(`${p2(m)}/${a}`);
+    } catch (x) { semDados.push(`${p2(m)}/${a} (${x.message})`); }
+  }
+  recalcular(); aba('receber');
+  alert(`${ok.length ? 'Carregados: ' + ok.join(', ') + '.' : 'Nenhum mês novo carregado.'}${semDados.length ? '\nSem dados no robô (use "Atualizar do Totvs" escolhendo o mês): ' + semDados.join(', ') : ''}`);
+}
+
+/* ---------- aba ---------- */
+function renderReceber() {
+  const el = document.getElementById('t-receber'); if (!el) return;
+  const P = S.premissas, ms = Object.keys(P.medicos), hoje = hojeIso();
+  const fm = S.fRecMed, vale = m => fm === 'todos' || m === fm;
+  const gruposC = P.gruposOrdem.filter(g => g !== 'Particular');
+  const lista = S.receb.lista.filter(r => vale(r.medico));
+  // lotes Unimed: produção carregada + lotes com recebimento
+  const lotes = {};
+  const addLote = (m, l) => { const k = l.ini + '|' + m; return lotes[k] || (lotes[k] = { ...l, m, prod: 0, rec: 0, nRec: 0 }); };
+  for (const mk of Object.keys(S.cache)) for (const r of S.cache[mk]) if (r.g === 'Unimed' && ms.includes(r.m) && vale(r.m)) addLote(r.m, loteUnimed(r.d)).prod += r.v;
+  for (const r of lista) if (r.grupo === 'Unimed') { const L = addLote(r.medico, { ini: r.ini, fim: r.fim, pagto: loteUnimed(r.ini).pagto }); L.rec += num(r.valor); L.nRec++; }
+  const LT = Object.values(lotes).sort((a, b) => b.ini.localeCompare(a.ini) || a.m.localeCompare(b.m));
+  const stat = L => { const f = faltando(L.ini, L.fim), dif = L.rec - L.prod;
+    if (L.nRec) return Math.abs(dif) <= 1 ? ['okk', 'Recebido'] : ['warn', 'Recebido c/ diferença'];
+    return hoje > L.pagto ? ['bad', 'Vencido'] : ['', f.length ? 'A vencer (produção parcial)' : 'A vencer']; };
+  let kVenc = 0, kAVencer = 0, kDif = 0;
+  for (const L of LT) { if (L.nRec) kDif += L.rec - L.prod; else if (hoje > L.pagto) kVenc += L.prod; else kAVencer += L.prod; }
+  // IPE e outros: atendimentos sem recebimento que cubra a data
+  const coberto = (m, g, d) => S.receb.lista.some(r => r.medico === m && r.grupo === g && d >= r.ini && d <= r.fim);
+  const aging = {}; let kOutros = 0;
+  for (const mk of Object.keys(S.cache)) for (const r of S.cache[mk]) {
+    if (r.g === 'Unimed' || r.g === 'Particular' || !ms.includes(r.m) || !vale(r.m) || coberto(r.m, r.g, r.d)) continue;
+    const k = r.m + '|' + r.g, o = aging[k] || (aging[k] = { m: r.m, g: r.g, b: [0, 0, 0, 0], t: 0, de: r.d, ate: r.d });
+    const dd = diasEntre(r.d, hoje); o.b[dd <= 30 ? 0 : dd <= 60 ? 1 : dd <= 90 ? 2 : 3] += r.v; o.t += r.v; kOutros += r.v;
+    if (r.d < o.de) o.de = r.d; if (r.d > o.ate) o.ate = r.d;
+  }
+  const AG = Object.values(aging).sort((a, b) => a.m.localeCompare(b.m) || gruposC.indexOf(a.g) - gruposC.indexOf(b.g));
+  const ultRec = (m, g) => S.receb.lista.filter(r => r.medico === m && r.grupo === g).sort((a, b) => b.data.localeCompare(a.data))[0];
+  // lotes para o formulário (últimos 12 meses até o próximo pagamento)
+  const opLotes = {}; { const d = new Date(); d.setDate(d.getDate() + 20); for (let i = 0; i < 400; i++) { const l = loteUnimed(iso(d)); opLotes[l.ini] = l; d.setDate(d.getDate() - 1); } }
+  const LO = Object.values(opLotes).sort((a, b) => b.ini.localeCompare(a.ini));
+  const padraoLote = (LO.find(l => l.pagto <= hoje) || LO[0]).ini;
+  const meses = Object.keys(S.cache).sort();
+  const sugerir = (() => { const out = new Set(); const [a, m] = [S.per.ano, S.per.mes];
+    for (let i = 1; i <= 6; i++) { const d = new Date(a, m - 1 - i, 1); out.add(`${d.getFullYear()}-${p2(d.getMonth() + 1)}`); }
+    for (const r of S.receb.lista) for (const mk of mesesDoIntervalo(r.ini, r.fim)) out.add(mk);
+    return [...out].filter(mk => !S.cache[mk] && mk <= hoje.slice(0, 7)).sort(); })();
+  const kpi = (l, v, s, cls = '') => `<div class="kpi ${cls}"><div class="l">${l}</div><div class="v ${v < -0.005 ? 'neg' : ''}">R$ ${fmt(v)}</div><div class="s">${s}</div></div>`;
+  el.innerHTML = `
+  <div class="card"><div class="row"><b>Médico:</b><div class="chips" id="chipsRec">
+    ${[['todos', 'Todos'], ...ms.map(x => [x, x])].map(([v, n]) => `<button data-m="${esc(v)}" class="${fm === v ? 'on' : ''}">${esc(n)}</button>`).join('')}</div></div></div>
+  <div class="kpis">
+    ${kpi('Unimed vencido (lote sem depósito)', kVenc, 'data de pagamento já passou', kVenc > 0.005 ? '' : '')}
+    ${kpi('Unimed a vencer', kAVencer, 'lotes com pagamento futuro')}
+    ${kpi('IPE e outros em aberto', kOutros, 'atendimentos sem período recebido')}
+    ${kpi('Diferença nos lotes recebidos', kDif, 'recebido − produzido (glosa/imposto)')}
+  </div>
+  <div class="card"><h2>Lançar depósito na conta PF</h2>
+    <div class="frm">
+      <label>Médico<select id="rMed">${ms.map(x => `<option ${x === fm ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
+      <label>Convênio<select id="rGr">${gruposC.map(g => `<option>${g}</option>`).join('')}</select></label>
+      <label id="lLote">Lote Unimed<select id="rLote">${LO.map(l => `<option value="${l.ini}|${l.fim}" ${l.ini === padraoLote ? 'selected' : ''}>${brD(l.ini)} a ${brD(l.fim)} · paga ${brDA(l.pagto)}</option>`).join('')}</select></label>
+      <label class="per" hidden>Produção de<input type="date" id="rIni"></label>
+      <label class="per" hidden>até<input type="date" id="rFim"></label>
+      <label>Data do depósito<input type="date" id="rData" value="${hoje}"></label>
+      <label>Valor depositado (R$)<input id="rVal" inputmode="decimal" placeholder="0,00"></label>
+      <label>Obs.<input id="rObs" placeholder="opcional"></label>
+      <button class="btn" id="rAdd">Lançar</button>
+    </div>
+    <p class="muted" id="rPrev"></p></div>
+  <div class="card"><h2>Unimed — lotes por médico</h2>
+  ${LT.length ? `<div class="tw"><table class="lst"><tr><th>Lote (produção)</th><th>Paga em</th><th>Médico</th><th style="text-align:right">Produzido</th><th style="text-align:right">Recebido</th><th style="text-align:right">Diferença</th><th>Status</th><th style="text-align:right">Dias</th></tr>
+    ${LT.map(L => { const [c, t] = stat(L), dd = diasEntre(L.pagto, hoje), f = faltando(L.ini, L.fim);
+      return `<tr><td>${brD(L.ini)} a ${brD(L.fim)}${f.length ? ' <span class="tag warn" title="Mês não carregado">parcial</span>' : ''}</td><td>${brDA(L.pagto)}</td><td>${esc(curto(L.m))}</td>
+        <td class="n">${fmt(L.prod)}</td><td class="n">${fmt(L.rec)}</td><td class="n ${L.rec - L.prod < -0.005 && L.nRec ? 'neg' : ''}">${L.nRec ? fmt(L.rec - L.prod) : ''}</td>
+        <td><span class="tag ${c}">${t}</span></td><td class="n">${L.nRec ? '' : dd > 0 ? dd + ' em atraso' : -dd + ' p/ vencer'}</td></tr>`; }).join('')}
+  </table></div>` : '<p class="muted">Sem produção Unimed carregada.</p>'}</div>
+  <div class="card"><h2>IPE, Saúde Caixa e outros — em aberto por idade do atendimento</h2>
+  ${AG.length ? `<div class="tw"><table class="lst"><tr><th>Médico</th><th>Convênio</th><th>Atendimentos de</th><th style="text-align:right">0–30 dias</th><th style="text-align:right">31–60</th><th style="text-align:right">61–90</th><th style="text-align:right">+90</th><th style="text-align:right">Total em aberto</th><th>Último depósito</th></tr>
+    ${AG.map(o => { const u = ultRec(o.m, o.g); return `<tr><td>${esc(curto(o.m))}</td><td>${o.g}</td><td>${brD(o.de)} a ${brDA(o.ate)}</td>${o.b.map((v, i) => `<td class="n ${i === 3 && v > 0.005 ? 'neg' : ''}">${fmt(v)}</td>`).join('')}<td class="n"><b>${fmt(o.t)}</b></td>
+      <td>${u ? `${brDA(u.data)} (${brD(u.ini)}–${brD(u.fim)})` : '—'}</td></tr>`; }).join('')}
+  </table></div>` : '<p class="muted">Nada em aberto nos meses carregados.</p>'}
+  <p class="muted">Ao lançar um depósito do IPE (ou outro) com o período que ele cobre, os atendimentos desse período saem do "em aberto".</p></div>
+  <div class="card"><h2>Depósitos lançados</h2>
+  ${lista.length ? `<div class="tw"><table class="lst"><tr><th>Depósito</th><th>Médico</th><th>Convênio</th><th>Produção de</th><th style="text-align:right">Valor</th><th style="text-align:right">Produzido</th><th style="text-align:right">Diferença</th><th>Obs.</th><th></th></tr>
+    ${[...lista].sort((a, b) => b.data.localeCompare(a.data)).map(r => { const f = faltando(r.ini, r.fim), pr = produzido(r.medico, r.grupo, r.ini, r.fim);
+      return `<tr><td>${brDA(r.data)}</td><td>${esc(curto(r.medico))}</td><td>${r.grupo}</td><td>${brD(r.ini)} a ${brDA(r.fim)}</td><td class="n">${fmt(num(r.valor))}</td>
+      <td class="n">${f.length ? '<span class="tag warn">parcial</span> ' : ''}${fmt(pr)}</td><td class="n ${num(r.valor) - pr < -0.005 ? 'neg' : ''}">${fmt(num(r.valor) - pr)}</td><td>${esc(r.obs || '')}</td>
+      <td><button class="lnk" data-del="${esc(r.id)}">excluir</button></td></tr>`; }).join('')}
+  </table></div>` : '<p class="muted">Nenhum depósito lançado.</p>'}</div>
+  <div class="card"><h2>Meses carregados para o controle</h2>
+    <div class="row">${meses.length ? meses.map(mk => `<span class="tag">${mk.slice(5)}/${mk.slice(0, 4)}</span>`).join(' ') : '<span class="muted">nenhum</span>'}</div>
+    ${sugerir.length ? `<div class="row"><span class="muted">Faltam para fechar os lotes: ${sugerir.map(mk => mk.slice(5) + '/' + mk.slice(0, 4)).join(', ')}</span>
+      <button class="btn sec" id="rCarr">Carregar do robô</button></div>` : ''}
+    <p class="muted">O produzido vem dos meses salvos neste navegador (valor a receber do convênio onde o médico é o executor). O depósito entra no Acerto de cada mês proporcional à produção do lote naquele mês. Datas de pagamento da Unimed: dia 17 (produção de 14 a 01) e dia 30 (produção de 02 a 13); se cair em fim de semana, o atraso de 1–2 dias é normal. ${esc(S.sync)}</p></div>`;
+
+  el.querySelectorAll('#chipsRec button').forEach(b => b.onclick = () => { S.fRecMed = b.dataset.m; renderReceber(); });
+  const $q = id => el.querySelector('#' + id);
+  const ajusta = () => { const u = $q('rGr').value === 'Unimed'; $q('lLote').hidden = !u; el.querySelectorAll('.per').forEach(x => x.hidden = u); prev(); };
+  const periodoForm = () => $q('rGr').value === 'Unimed' ? $q('rLote').value.split('|') : [$q('rIni').value, $q('rFim').value];
+  const prev = () => { const [i, f] = periodoForm(); if (!i || !f) { $q('rPrev').textContent = ''; return; }
+    const fl = faltando(i, f), pr = produzido($q('rMed').value, $q('rGr').value, i, f);
+    $q('rPrev').textContent = `Produzido por ${curto($q('rMed').value)} em ${$q('rGr').value} de ${brDA(i)} a ${brDA(f)}: R$ ${fmt(pr)}${fl.length ? ` (falta carregar ${fl.map(x => x.slice(5) + '/' + x.slice(0, 4)).join(', ')})` : ''}.`; };
+  ['rMed', 'rGr', 'rLote', 'rIni', 'rFim'].forEach(id => $q(id).onchange = ajusta); ajusta();
+  $q('rAdd').onclick = async () => {
+    const [ini, fim] = periodoForm(), valor = num($q('rVal').value), data = $q('rData').value;
+    if (!ini || !fim || ini > fim) return alert('Informe o período da produção que o depósito paga.');
+    if (!data) return alert('Informe a data do depósito.');
+    if (!(valor > 0)) return alert('Informe o valor depositado.');
+    S.receb.lista.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), medico: $q('rMed').value, grupo: $q('rGr').value, ini, fim, data, valor, obs: $q('rObs').value.trim() });
+    await salvarReceb(); recalcular(); aba('receber');
+  };
+  el.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+    const r = S.receb.lista.find(x => x.id === b.dataset.del); if (!r) return;
+    if (!confirm(`Excluir o depósito de R$ ${fmt(num(r.valor))} (${curto(r.medico)} · ${r.grupo} · ${brDA(r.data)})?`)) return;
+    S.receb.lista = S.receb.lista.filter(x => x.id !== r.id); await salvarReceb(); recalcular(); aba('receber');
+  });
+  const bc = $q('rCarr'); if (bc) bc.onclick = () => carregarMesesDoRobo(sugerir);
+}
 
 init();
 </script>
