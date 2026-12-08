@@ -157,7 +157,7 @@ canvas{max-height:300px}
   <button data-t="painel" class="on">Painel</button>
   <button data-t="medicos">Resumo médicos</button>
   <button data-t="medfech">Resumo Médico de Fechamento</button>
-  <button data-t="acerto">Clínica a pagar</button>
+  <button data-t="acerto">Acerto médicos</button>
   <button data-t="receber">Convênio a pagar</button>
   <button data-t="clinica">Resultado clínica</button>
   <button data-t="pagos">Pagos</button>
@@ -562,11 +562,34 @@ function renderPainel() {
 }
 
 /* ---------- RESUMO MÉDICOS ---------- */
+/* convênios abertos: grupos fixos + cada convênio de "Outros convênios" pelo nome */
+const kcL = r => chaveConv(r.grupo, r.convenio);
+function chavesConvenio(LL) {
+  const P = S.premissas;
+  return [...P.gruposOrdem.filter(g => g !== P.grupoPadrao), ...[...new Set(LL.filter(r => r.grupo === P.grupoPadrao).map(kcL))].sort()];
+}
+/* repasse do médico (executor + solicitante + máquina) num convênio; m = nome ou '__TOTAL__'; areas = null (todas) ou lista */
+function repasseConv(LL, medicos, m, k, areas) {
+  const ehM = n => m === '__TOTAL__' ? medicos.includes(n) : n === m, dono = m === '__TOTAL__' || m === S.premissas.maquina.dono;
+  let t = 0;
+  for (const r of LL) {
+    if (kcL(r) !== k || (areas && !areas.includes(r.area))) continue;
+    if (ehM(r.resp)) t += r.executor || 0;
+    if (r.repSol && ehM(r.sol)) t += r.repSol;
+    if (dono) t += r.maquina || 0;
+  }
+  return t;
+}
+function convProduzido(LL, medicos, m, k, areas) {
+  const ehM = n => m === '__TOTAL__' ? medicos.includes(n) : n === m;
+  return LL.filter(r => kcL(r) === k && (!areas || areas.includes(r.area)) && ehM(r.resp)).reduce((t, r) => t + r.conv, 0);
+}
 function renderMedicos() {
   const c = S.calc, ms = c.medicos, cols = [...ms, '__TOTAL__'];
   const areas = S.area === 'todas' ? AREAS : AREAS.filter(([a]) => a === S.area);
   const agg = (m) => { const o = {}; for (const [a] of areas) for (const [k, v] of Object.entries(c.porArea[a][m])) o[k] = (o[k] || 0) + v; return o; };
   const A = Object.fromEntries(cols.map(m => [m, agg(m)]));
+  const LL = c.linhas || [], KS = chavesConvenio(LL), ar = areas.map(([a]) => a);
   const linha = (lab, f, cls = '', pctDe = null) => `<tr class="${cls}"><td class="lab">${lab}</td>${cols.map(m => {
     const v = f(A[m], m); const p = pctDe ? pctDe(A[m]) : null;
     return `<td class="n pct">${p ? fmtP(v / p) : ''}</td>${td(v)}`; }).join('')}</tr>`;
@@ -578,6 +601,7 @@ function renderMedicos() {
       ${cols.map(m => `<th colspan="2">${m === '__TOTAL__' ? 'TOTAL' : esc(m)}</th>`).join('')}</tr>
     <tr class="prod"><td class="lab">(+) Produção bruta — caixa</td>${cols.map(m => `<td></td>${td(A[m].caixa)}`).join('')}</tr>
     <tr class="prod"><td class="lab">(+) Produção bruta — convênio</td>${cols.map(m => `<td></td>${td(A[m].conv)}`).join('')}</tr>
+    ${KS.filter(k => k !== 'Particular' && Math.abs(convProduzido(LL, ms, '__TOTAL__', k, ar)) > 0.005).map(k => `<tr class="sub"><td class="lab">${esc(k)}</td>${cols.map(m => `<td></td>${td(convProduzido(LL, ms, m, k, ar))}`).join('')}</tr>`).join('')}
     ${linha('(=) Produção bruta', o => o.bruto, 'prod')}
     ${linha('(−) Imposto', o => -o.imposto)}
     ${linha('(−) Taxa de cartão', o => -o.cartao)}
@@ -593,6 +617,9 @@ function renderMedicos() {
     ${linha('Parte dele como executor', o => o.executor)}
     ${linha('Recebido como solicitante (pedidos que outro médico executou)', o => o.recebidoSol)}
     ${linha('Repasse da máquina (Dr. Nilton)', o => o.maquinaRecebe)}
+    ${linha('TOTAL DO MÉDICO', o => o.executor + o.recebidoSol + o.maquinaRecebe, 'tot')}
+    <tr class="sec"><td colspan="${1 + cols.length * 2}">REPASSE AO MÉDICO POR CONVÊNIO (executor + solicitante + máquina)</td></tr>
+    ${KS.filter(k => cols.some(m => Math.abs(repasseConv(LL, ms, m, k, ar)) > 0.005)).map(k => `<tr><td class="lab">${esc(k)}</td>${cols.map(m => { const v = repasseConv(LL, ms, m, k, ar), t = A[m].executor + A[m].recebidoSol + A[m].maquinaRecebe; return `<td class="n pct">${t && v ? fmtP(v / t) : ''}</td>${td(v)}`; }).join('')}</tr>`).join('')}
     ${linha('TOTAL DO MÉDICO', o => o.executor + o.recebidoSol + o.maquinaRecebe, 'tot')}
     <tr class="sec"><td colspan="${1 + cols.length * 2}">CONFERÊNCIA COM O TOTVS</td></tr>
     ${linha('Repasse do executor calculado pelo Totvs', o => o.executorTotvs, 'memo')}
@@ -672,6 +699,9 @@ function renderMedFech() {
 /* ---------- ACERTO ---------- */
 function renderAcerto() {
   const c = S.calc, ms = c.medicos, P = S.premissas, lanc = S.periodo.lanc;
+  const LL = c.linhas || [], KS = chavesConvenio(LL);
+  const extras = [...new Set(Object.keys(S.alocK || {}).map(x => x.split('|')[1]))].filter(k => !KS.includes(k) && ms.some(m => Math.abs(alocDe(m, k)) > 0.005));
+  const KR = [...KS.filter(k => k !== 'Particular' && (P.gruposOrdem.includes(k) || convProduzido(LL, ms, '__TOTAL__', k) > 0.005 || ms.some(m => Math.abs(alocDe(m, k)) > 0.005))), ...extras];
   const inp = (m, campo, sub) => { const v = sub ? (((lanc[m] || {}).pf || {})[sub] || 0) : ((lanc[m] || {})[campo] || 0);
     return `<td class="n"><input class="in" data-m="${esc(m)}" data-c="${campo}" data-s="${sub || ''}" value="${v ? String(v).replace('.', ',') : ''}" placeholder="0,00"></td>`; };
   const sumC = f => ms.reduce((a, m) => a + f(m), 0);
@@ -689,10 +719,10 @@ function renderAcerto() {
   <div class="tw"><table class="rel">
     <tr><th style="text-align:left"></th>${ms.map(m => `<th>${esc(m)}</th>`).join('')}<th>TOTAL</th></tr>
     <tr class="sec"><td colspan="${ms.length + 2}">1. REPASSE DEVIDO POR CONVÊNIO (executor + solicitante + máquina)</td></tr>
-    ${P.gruposOrdem.map(g => `<tr><td class="lab">${g}</td>${ms.map(m => td(c.acerto[m].porGrupo[g])).join('')}${td(sumC(m => c.acerto[m].porGrupo[g]))}</tr>`).join('')}
+    ${KS.map(k => `<tr><td class="lab">${esc(k)}</td>${ms.map(m => td(repasseConv(LL, ms, m, k))).join('')}${td(repasseConv(LL, ms, '__TOTAL__', k))}</tr>`).join('')}
     <tr class="tot"><td>(=) TOTAL DO REPASSE DEVIDO</td>${ms.map(m => td(c.acerto[m].total)).join('')}${td(sumC(m => c.acerto[m].total))}</tr>
     <tr class="sec"><td colspan="${ms.length + 2}">2. JÁ RECEBIDO NA CONTA PF (convênio pago direto ao médico)</td></tr>
-    ${P.gruposOrdem.filter(g => g !== 'Particular').map(g => `<tr><td class="lab">(−) ${g} — recebido na conta (aba Convênio a pagar)</td>${ms.map(m => td(alocDe(m, g))).join('')}${td(sumC(m => alocDe(m, g)))}</tr>`).join('')}
+    ${KR.map(g => `<tr><td class="lab">(−) ${esc(g)} — recebido na conta (aba Convênio a pagar)</td>${ms.map(m => td(alocDe(m, g))).join('')}${td(sumC(m => alocDe(m, g)))}</tr>`).join('')}
     <tr><td class="lab">(−) Outros recebidos na conta PF (digitado)</td>${ms.map(m => inp(m, 'pfOutros')).join('')}${td(sumC(m => num((lanc[m] || {}).pfOutros)))}</tr>
     <tr class="tot"><td>(=) TOTAL JÁ RECEBIDO NA CONTA PF</td>${ms.map(m => td(c.acerto[m].recebidoPF)).join('')}${td(sumC(m => c.acerto[m].recebidoPF))}</tr>
     <tr class="sec"><td colspan="${ms.length + 2}">3. JÁ PAGO PELA CLÍNICA NO PERÍODO</td></tr>
@@ -1184,7 +1214,7 @@ function produzido(m, g, ini, fim, soMes) {
 /* rateio de cada recebimento pelos meses do período, proporcional à produção (sem produção ou mês faltando: por dias) */
 function lancEfetivo(mk, medicos) {
   const [a, m] = mk.split('-').map(Number), ini = `${mk}-01`, fim = `${mk}-${p2(new Date(a, m, 0).getDate())}`;
-  S.aloc = {}; S.avisosAloc = [];
+  S.aloc = {}; S.alocK = {}; S.avisosAloc = [];
   for (const r of S.receb.lista) {
     if (r.fim < ini || r.ini > fim) continue;
     const falta = faltando(r.ini, r.fim), tot = falta.length ? 0 : produzido(r.medico, r.grupo, r.ini, r.fim);
@@ -1196,6 +1226,7 @@ function lancEfetivo(mk, medicos) {
       if (falta.length) S.avisosAloc.push(`${curto(r.medico)} · ${r.grupo} ${brD(r.ini)}–${brD(r.fim)}: falta carregar ${falta.map(x => x.slice(5) + '/' + x.slice(0, 4)).join(', ')}; rateado por dias`);
     }
     const k = r.medico + '|' + grupoDaChave(r.grupo); S.aloc[k] = (S.aloc[k] || 0) + num(r.valor) * parte;
+    const kk = r.medico + '|' + r.grupo; S.alocK[kk] = (S.alocK[kk] || 0) + num(r.valor) * parte;
   }
   const base = S.periodo.lanc || {}, out = {};
   for (const med of medicos) {
@@ -1204,7 +1235,7 @@ function lancEfetivo(mk, medicos) {
   }
   return out;
 }
-const alocDe = (m, g) => S.aloc[m + '|' + g] || 0;
+const alocDe = (m, g) => (S.alocK || {})[m + '|' + g] || 0;
 /* lançamentos antigos digitados por convênio viram "Outros recebidos na conta PF" */
 function migrarLanc(per) {
   for (const lm of Object.values(per.lanc || {})) {
