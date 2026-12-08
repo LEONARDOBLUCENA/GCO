@@ -157,8 +157,8 @@ canvas{max-height:300px}
   <button data-t="painel" class="on">Painel</button>
   <button data-t="medicos">Resumo médicos</button>
   <button data-t="medfech">Resumo Médico de Fechamento</button>
-  <button data-t="acerto">Acerto médicos</button>
-  <button data-t="receber">Convênios a receber</button>
+  <button data-t="acerto">Clínica a pagar</button>
+  <button data-t="receber">Convênio a pagar</button>
   <button data-t="clinica">Resultado clínica</button>
   <button data-t="pagos">Pagos</button>
   <button data-t="premissas">Premissas</button>
@@ -618,11 +618,13 @@ function renderMedFech() {
   // abertura por convênio (direto das linhas do cálculo)
   const P_ = S.premissas, LL = c.linhas || [];
   const ehM = nome => m === '__TOTAL__' ? ms.includes(nome) : nome === m;
-  const G = (a, g, filtro, campo) => LL.filter(r => (a === '__TOT__' || r.area === a) && r.grupo === g && filtro(r)).reduce((t, r) => t + (r[campo] || 0), 0);
+  const kc = r => chaveConv(r.grupo, r.convenio);
+  const G = (a, g, filtro, campo) => LL.filter(r => (a === '__TOT__' || r.area === a) && kc(r) === g && filtro(r)).reduce((t, r) => t + (r[campo] || 0), 0);
+  const chavesTodas = [...P_.gruposOrdem.filter(g => g !== P_.grupoPadrao), ...[...new Set(LL.filter(r => r.grupo === P_.grupoPadrao).map(kc))].sort()];
   const recebeG = (a, g) => G(a, g, r => ehM(r.resp), 'executor') + G(a, g, r => r.repSol && ehM(r.sol), 'repSol')
     + ((m === '__TOTAL__' || m === P_.maquina.dono) ? G(a, g, () => true, 'maquina') : 0);
-  const gruposConv = P_.gruposOrdem.filter(g => g !== 'Particular' && LL.some(r => r.grupo === g && ehM(r.resp) && r.conv));
-  const gruposRec = P_.gruposOrdem.filter(g => cols.some(([a]) => Math.abs(recebeG(a, g)) > 0.005));
+  const gruposConv = chavesTodas.filter(g => g !== 'Particular' && LL.some(r => kc(r) === g && ehM(r.resp) && r.conv));
+  const gruposRec = chavesTodas.filter(g => cols.some(([a]) => Math.abs(recebeG(a, g)) > 0.005));
   const linha = (lab, f, cls = '', pctDe = null) => `<tr class="${cls}"><td class="lab">${lab}</td>${cols.map(([a]) => {
     const v = f(A[a]); const p = pctDe ? pctDe(A[a]) : null;
     return `<td class="n pct">${p ? fmtP(v / p) : ''}</td>${td(v)}`; }).join('')}</tr>`;
@@ -690,7 +692,7 @@ function renderAcerto() {
     ${P.gruposOrdem.map(g => `<tr><td class="lab">${g}</td>${ms.map(m => td(c.acerto[m].porGrupo[g])).join('')}${td(sumC(m => c.acerto[m].porGrupo[g]))}</tr>`).join('')}
     <tr class="tot"><td>(=) TOTAL DO REPASSE DEVIDO</td>${ms.map(m => td(c.acerto[m].total)).join('')}${td(sumC(m => c.acerto[m].total))}</tr>
     <tr class="sec"><td colspan="${ms.length + 2}">2. JÁ RECEBIDO NA CONTA PF (convênio pago direto ao médico)</td></tr>
-    ${P.gruposOrdem.filter(g => g !== 'Particular').map(g => `<tr><td class="lab">(−) ${g} — recebido na conta (aba Convênios a receber)</td>${ms.map(m => td(alocDe(m, g))).join('')}${td(sumC(m => alocDe(m, g)))}</tr>`).join('')}
+    ${P.gruposOrdem.filter(g => g !== 'Particular').map(g => `<tr><td class="lab">(−) ${g} — recebido na conta (aba Convênio a pagar)</td>${ms.map(m => td(alocDe(m, g))).join('')}${td(sumC(m => alocDe(m, g)))}</tr>`).join('')}
     <tr><td class="lab">(−) Outros recebidos na conta PF (digitado)</td>${ms.map(m => inp(m, 'pfOutros')).join('')}${td(sumC(m => num((lanc[m] || {}).pfOutros)))}</tr>
     <tr class="tot"><td>(=) TOTAL JÁ RECEBIDO NA CONTA PF</td>${ms.map(m => td(c.acerto[m].recebidoPF)).join('')}${td(sumC(m => c.acerto[m].recebidoPF))}</tr>
     <tr class="sec"><td colspan="${ms.length + 2}">3. JÁ PAGO PELA CLÍNICA NO PERÍODO</td></tr>
@@ -701,7 +703,7 @@ function renderAcerto() {
     <tr class="tot"><td>(=) SALDO A PAGAR PELA CLÍNICA (negativo = médico recebeu a mais)</td>${ms.map(m => td(c.acerto[m].saldo)).join('')}${td(sumC(m => c.acerto[m].saldo))}</tr>
   </table></div>
   ${S.avisosAloc.length ? `<p><span class="tag warn">Atenção</span> ${S.avisosAloc.map(esc).join(' · ')}</p>` : ''}
-  <p class="muted">Particular: acerto no mês seguinte. Convênio: o depósito na conta PF do médico é lançado na aba "Convênios a receber" e vem para cá rateado pela produção de cada mês do lote (competência). Dra. Luiza: lançar só a parte de Gramado. ${esc(S.sync)}</p>
+  <p class="muted">Particular: acerto no mês seguinte. Convênio: o depósito na conta PF do médico é lançado na aba "Convênio a pagar" e vem para cá rateado pela produção de cada mês do lote (competência). Dra. Luiza: lançar só a parte de Gramado. ${esc(S.sync)}</p>
   <div class="row"><label class="muted">Observações</label></div>
   <textarea id="obsAcerto" style="width:100%;min-height:70px" class="txt">${esc(S.periodo.obs || '')}</textarea></div>`;
   const el = document.getElementById('t-acerto'); el.innerHTML = html;
@@ -1146,7 +1148,11 @@ const brDA = s => s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}` : ''
 const diasEntre = (a, b) => Math.round((new Date(b + 'T12:00') - new Date(a + 'T12:00')) / 864e5);
 const PRODUCAO = ['consultas', 'exames', 'cirurgias_procedimentos', 'lentes'];
 const temProducao = d => !!d && PRODUCAO.some(k => (d[k] || []).length);
-const resumoLinhas = L => L.filter(r => r.conv > 0.005).map(r => ({ d: iso(toDate(r.data)), m: r.resp, g: r.grupo, v: r.conv }));
+const chaveConv = (g, nome) => g === S.premissas.grupoPadrao ? (String(nome || '').toUpperCase().trim() || g) : g;   // "Outros convênios" aberto pelo nome
+const grupoDaChave = k => S.premissas.gruposOrdem.includes(k) ? k : S.premissas.grupoPadrao;
+const casaChave = (r, k) => r.k === k || (k === S.premissas.grupoPadrao && r.g === k);
+const inicioConv = () => S.premissas.inicioConvenios || '2026-10-02';
+const resumoLinhas = L => L.filter(r => r.conv > 0.005).map(r => ({ d: iso(toDate(r.data)), m: r.resp, g: r.grupo, k: chaveConv(r.grupo, r.convenio), v: r.conv }));
 const mesesDoIntervalo = (ini, fim) => { const out = []; let [a, m] = ini.split('-').map(Number); const [af, mf] = fim.split('-').map(Number);
   while ((a < af || (a === af && m <= mf)) && out.length < 36) { out.push(`${a}-${p2(m)}`); m++; if (m > 12) { m = 1; a++; } } return out; };
 
@@ -1162,7 +1168,7 @@ async function carregarCache(forcar) {
   if (forcar) S.cache = {};
   const ks = (await DB.keys()).filter(k => /^periodo:\d{4}-\d{2}-M$/.test(k)); const motor = criarMotor(S.premissas);
   for (const k of ks) {
-    const mk = k.slice(8, 15); if (S.cache[mk]) continue;
+    const mk = k.slice(8, 15); if (S.cache[mk] && (!S.cache[mk].length || S.cache[mk][0].k)) continue;
     const p = await DB.get(k); if (!p || !temProducao(p.dados)) continue;
     const [a, m] = mk.split('-').map(Number);
     try { S.cache[mk] = resumoLinhas(motor.calcular(p.dados, { ano: a, mes: m, parte: 'M' }).linhas); } catch (e) {}
@@ -1172,7 +1178,7 @@ const faltando = (ini, fim) => mesesDoIntervalo(ini, fim).filter(mk => !S.cache[
 function produzido(m, g, ini, fim, soMes) {
   let t = 0;
   for (const mk of soMes ? [soMes] : mesesDoIntervalo(ini, fim))
-    for (const r of (S.cache[mk] || [])) if (r.m === m && r.g === g && r.d >= ini && r.d <= fim) t += r.v;
+    for (const r of (S.cache[mk] || [])) if (r.m === m && casaChave(r, g) && r.d >= ini && r.d <= fim) t += r.v;
   return t;
 }
 /* rateio de cada recebimento pelos meses do período, proporcional à produção (sem produção ou mês faltando: por dias) */
@@ -1189,7 +1195,7 @@ function lancEfetivo(mk, medicos) {
       parte = (diasEntre(a0, b0) + 1) / (diasEntre(r.ini, r.fim) + 1);
       if (falta.length) S.avisosAloc.push(`${curto(r.medico)} · ${r.grupo} ${brD(r.ini)}–${brD(r.fim)}: falta carregar ${falta.map(x => x.slice(5) + '/' + x.slice(0, 4)).join(', ')}; rateado por dias`);
     }
-    const k = r.medico + '|' + r.grupo; S.aloc[k] = (S.aloc[k] || 0) + num(r.valor) * parte;
+    const k = r.medico + '|' + grupoDaChave(r.grupo); S.aloc[k] = (S.aloc[k] || 0) + num(r.valor) * parte;
   }
   const base = S.periodo.lanc || {}, out = {};
   for (const med of medicos) {
@@ -1291,12 +1297,15 @@ function renderReceber() {
   const el = document.getElementById('t-receber'); if (!el) return;
   const P = S.premissas, ms = Object.keys(P.medicos), hoje = hojeIso();
   const fm = S.fRecMed, vale = m => fm === 'todos' || m === fm;
-  const gruposC = P.gruposOrdem.filter(g => g !== 'Particular');
+  const corte = inicioConv();
+  const nomesOutros = new Set(); for (const mk of Object.keys(S.cache)) for (const r of S.cache[mk]) if (r.g === P.grupoPadrao && r.k !== P.grupoPadrao) nomesOutros.add(r.k);
+  for (const r of S.receb.lista) if (!P.gruposOrdem.includes(r.grupo)) nomesOutros.add(r.grupo);
+  const gruposC = [...P.gruposOrdem.filter(g => g !== 'Particular' && g !== P.grupoPadrao), ...[...nomesOutros].sort()];
   const lista = S.receb.lista.filter(r => vale(r.medico));
   // lotes Unimed: produção carregada + lotes com recebimento
   const lotes = {};
   const addLote = (m, l) => { const k = l.ini + '|' + m; return lotes[k] || (lotes[k] = { ...l, m, prod: 0, rec: 0, nRec: 0 }); };
-  for (const mk of Object.keys(S.cache)) for (const r of S.cache[mk]) if (r.g === 'Unimed' && ms.includes(r.m) && vale(r.m)) addLote(r.m, loteUnimed(r.d)).prod += r.v;
+  for (const mk of Object.keys(S.cache)) for (const r of S.cache[mk]) if (r.g === 'Unimed' && r.d >= corte && ms.includes(r.m) && vale(r.m)) { const l = loteUnimed(r.d); if (l.ini >= corte) addLote(r.m, l).prod += r.v; }
   for (const r of lista) if (r.grupo === 'Unimed') { const L = addLote(r.medico, { ini: r.ini, fim: r.fim, pagto: loteUnimed(r.ini).pagto }); L.rec += num(r.valor); L.nRec++; }
   const LT = Object.values(lotes).sort((a, b) => b.ini.localeCompare(a.ini) || a.m.localeCompare(b.m));
   const stat = L => { const f = faltando(L.ini, L.fim), dif = L.rec - L.prod;
@@ -1305,25 +1314,26 @@ function renderReceber() {
   let kVenc = 0, kAVencer = 0, kDif = 0;
   for (const L of LT) { if (L.nRec) kDif += L.rec - L.prod; else if (hoje > L.pagto) kVenc += L.prod; else kAVencer += L.prod; }
   // IPE e outros: atendimentos sem recebimento que cubra a data
-  const coberto = (m, g, d) => S.receb.lista.some(r => r.medico === m && r.grupo === g && d >= r.ini && d <= r.fim);
+  const coberto = (m, k, d) => S.receb.lista.some(r => r.medico === m && (r.grupo === k || (r.grupo === P.grupoPadrao && grupoDaChave(k) === P.grupoPadrao)) && d >= r.ini && d <= r.fim);
   const aging = {}; let kOutros = 0;
   for (const mk of Object.keys(S.cache)) for (const r of S.cache[mk]) {
-    if (r.g === 'Unimed' || r.g === 'Particular' || !ms.includes(r.m) || !vale(r.m) || coberto(r.m, r.g, r.d)) continue;
-    const k = r.m + '|' + r.g, o = aging[k] || (aging[k] = { m: r.m, g: r.g, b: [0, 0, 0, 0], t: 0, de: r.d, ate: r.d });
+    const ck = r.k || r.g;
+    if (r.g === 'Unimed' || r.g === 'Particular' || r.d < corte || !ms.includes(r.m) || !vale(r.m) || coberto(r.m, ck, r.d)) continue;
+    const k = r.m + '|' + ck, o = aging[k] || (aging[k] = { m: r.m, g: ck, b: [0, 0, 0, 0], t: 0, de: r.d, ate: r.d });
     const dd = diasEntre(r.d, hoje); o.b[dd <= 30 ? 0 : dd <= 60 ? 1 : dd <= 90 ? 2 : 3] += r.v; o.t += r.v; kOutros += r.v;
     if (r.d < o.de) o.de = r.d; if (r.d > o.ate) o.ate = r.d;
   }
-  const AG = Object.values(aging).sort((a, b) => a.m.localeCompare(b.m) || gruposC.indexOf(a.g) - gruposC.indexOf(b.g));
+  const AG = Object.values(aging).sort((a, b) => a.m.localeCompare(b.m) || gruposC.indexOf(a.g) - gruposC.indexOf(b.g) || a.g.localeCompare(b.g));
   const ultRec = (m, g) => S.receb.lista.filter(r => r.medico === m && r.grupo === g).sort((a, b) => b.data.localeCompare(a.data))[0];
   // lotes para o formulário (últimos 12 meses até o próximo pagamento)
   const opLotes = {}; { const d = new Date(); d.setDate(d.getDate() + 20); for (let i = 0; i < 400; i++) { const l = loteUnimed(iso(d)); opLotes[l.ini] = l; d.setDate(d.getDate() - 1); } }
-  const LO = Object.values(opLotes).sort((a, b) => b.ini.localeCompare(a.ini));
+  const LO = Object.values(opLotes).filter(l => l.ini >= corte).sort((a, b) => b.ini.localeCompare(a.ini));
   const padraoLote = (LO.find(l => l.pagto <= hoje) || LO[0]).ini;
   const meses = Object.keys(S.cache).sort();
   const sugerir = (() => { const out = new Set(); const [a, m] = [S.per.ano, S.per.mes];
     for (let i = 1; i <= 6; i++) { const d = new Date(a, m - 1 - i, 1); out.add(`${d.getFullYear()}-${p2(d.getMonth() + 1)}`); }
     for (const r of S.receb.lista) for (const mk of mesesDoIntervalo(r.ini, r.fim)) out.add(mk);
-    return [...out].filter(mk => !S.cache[mk] && mk <= hoje.slice(0, 7)).sort(); })();
+    return [...out].filter(mk => !S.cache[mk] && mk <= hoje.slice(0, 7) && mk >= corte.slice(0, 7)).sort(); })();
   const kpi = (l, v, s, cls = '') => `<div class="kpi ${cls}"><div class="l">${l}</div><div class="v ${v < -0.005 ? 'neg' : ''}">R$ ${fmt(v)}</div><div class="s">${s}</div></div>`;
   el.innerHTML = `
   <div class="card"><div class="row"><b>Médico:</b><div class="chips" id="chipsRec">
@@ -1331,7 +1341,7 @@ function renderReceber() {
   <div class="kpis">
     ${kpi('Unimed vencido (lote sem depósito)', kVenc, 'data de pagamento já passou', kVenc > 0.005 ? '' : '')}
     ${kpi('Unimed a vencer', kAVencer, 'lotes com pagamento futuro')}
-    ${kpi('IPE e outros em aberto', kOutros, 'atendimentos sem período recebido')}
+    ${kpi('IPE, Saúde Caixa e outros em aberto', kOutros, 'atendimentos sem período recebido')}
     ${kpi('Diferença nos lotes recebidos', kDif, 'recebido − produzido (glosa/imposto)')}
   </div>
   <div class="card"><h2>Lançar depósito na conta PF</h2>
@@ -1371,7 +1381,7 @@ function renderReceber() {
     <div class="row">${meses.length ? meses.map(mk => `<span class="tag">${mk.slice(5)}/${mk.slice(0, 4)}</span>`).join(' ') : '<span class="muted">nenhum</span>'}</div>
     ${sugerir.length ? `<div class="row"><span class="muted">Faltam para fechar os lotes: ${sugerir.map(mk => mk.slice(5) + '/' + mk.slice(0, 4)).join(', ')}</span>
       <button class="btn sec" id="rCarr">Carregar do robô</button></div>` : ''}
-    <p class="muted">O produzido vem dos meses salvos neste navegador (valor a receber do convênio onde o médico é o executor). O depósito entra no Acerto de cada mês proporcional à produção do lote naquele mês. Datas de pagamento da Unimed: dia 17 (produção de 14 a 01) e dia 30 (produção de 02 a 13); se cair em fim de semana, o atraso de 1–2 dias é normal. ${esc(S.sync)}</p></div>`;
+    <p class="muted">O produzido vem dos meses salvos neste navegador (valor a receber do convênio onde o médico é o executor). O depósito entra no Acerto de cada mês proporcional à produção do lote naquele mês. Controle a partir de ${brDA(corte)}. Datas de pagamento da Unimed: dia 17 (produção de 14 a 01) e dia 30 (produção de 02 a 13); se cair em fim de semana, o atraso de 1–2 dias é normal. ${esc(S.sync)}</p></div>`;
 
   el.querySelectorAll('#chipsRec button').forEach(b => b.onclick = () => { S.fRecMed = b.dataset.m; renderReceber(); });
   const $q = id => el.querySelector('#' + id);
